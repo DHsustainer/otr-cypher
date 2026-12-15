@@ -1,3 +1,7 @@
+1.0.1 / 2026-12-15
+==================
+
+  * package author is now DHSustainer <hello@danielherrera.pro>
 
 1.0.0 / 2026-12-15
 ==================

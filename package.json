@@ -1,6 +1,6 @@
 {
   "name": "otr-cypher",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Off-the-Record Messaging (OTR v2/v3) for Node.js and browsers, written in TypeScript",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -59,7 +59,7 @@
     "xmpp",
     "typescript"
   ],
-  "author": "Cypher <soporte@cyphercommunications.co>",
+  "author": "DHSustainer <hello@danielherrera.pro>",
   "license": "MPL-2.0",
   "funding": {
     "type": "buymeacoffee",
