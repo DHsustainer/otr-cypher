@@ -1,362 +1,200 @@
-[Off-the Record Messaging Protocol](http://www.cypherpunks.ca/otr/) in JavaScript
-==================================================
+# otr-cypher
 
-### Install
+[Off-the-Record Messaging](https://otr.cypherpunks.ca/) (OTR protocol versions 2 and 3) for Node.js and browsers, written in TypeScript.
 
-Include the build files on the page,
+- **Interoperable**: speaks the same wire protocol as libotr-based clients (Pidgin, Adium, …) and as otr-cypher 0.x.
+- **Modern runtime**: ESM and CommonJS builds, bundled type definitions, no globals, no `<script>` ordering.
+- **Audited primitives**: SHA-1/SHA-256/HMAC/AES-CTR from [`@noble/hashes`](https://github.com/paulmillr/noble-hashes) and [`@noble/ciphers`](https://github.com/paulmillr/noble-ciphers), native `BigInt` arithmetic and the platform CSPRNG (`crypto.getRandomValues`).
+- **Drop-in for 0.x users**: same classes, events and policies; existing private keys and fingerprints keep working. See [MIGRATION.md](./MIGRATION.md).
 
-    <!-- Load dependencies -->
-    <script src="build/dep/bigint.js"></script>
-    <script src="build/dep/crypto.js"></script>
-    <script src="build/dep/eventemitter.js"></script>
+```sh
+npm install otr-cypher
+```
 
-    <!-- Load otr.js or otr.min.js -->
-    <script src="build/otr.min.js"></script>
+Requires Node.js ≥ 20.19 or any modern browser (via your bundler).
 
-Here's an [example](https://github.com/dhsustainer/otr/blob/master/test/browser.html) use in the browser.
+## Security note — read this first
 
-Although this is a client library, it can be used [on the server](https://github.com/dhsustainer/otr/blob/master/test/xmpp.js).
+OTR v3 dates from 2012. The protocol fixes its own cryptography: 1024-bit DSA identity keys, SHA-1 in the data-message MACs and 1536-bit Diffie–Hellman. otr-cypher implements it faithfully so you can **talk to existing OTR clients**, and it gives you OTR's properties (encryption, authentication, forward secrecy, deniability), but these parameters are below what is recommended for new systems today.
 
-    npm install otr
+If you do not need interoperability with OTR clients, a modern protocol (for example the Signal protocol / Double Ratchet, or MLS) is a better choice for a new product.
 
-And then,
+## Quick start
 
-    var DSA = require('otr').DSA
-    var OTR = require('otr').OTR
+```ts
+import { OTR, DSA, CONST } from 'otr-cypher'
 
-### Build
+// Long-lived identity key: generate once, store it, reuse it.
+const myKey = await DSA.generate()
+const saved = myKey.packPrivate() // Base64 string
+// later: DSA.parsePrivate(saved)
 
-The contents of `build/` are the result of calling `make build` and are only
-updated with releases. Please submit patches against `lib/` and `vendor/`.
+const buddy = new OTR({ priv: myKey, fragment_size: 140, send_interval: 200 })
 
-### Release
+// message to show to the user
+buddy.on('ui', (msg, encrypted, meta) => {
+  console.log(encrypted ? '🔒' : '⚠️', msg)
+})
 
-The normal flow for making a release is as follows,
+// message to send over the network (XMPP, WebSocket, …)
+buddy.on('io', (msg, meta) => network.send(msg))
 
-    make test
-    // bump the version numbers in package.json / bower.json
-    make build
-    git changelog  // cleanup the changelog
-    git commit -m "bump version"
-    git tag -a vX.X.X -m "version X.X.X"
-    git push origin master
-    git push --tags
-    npm publish
-    // update github releases and pages
+buddy.on('error', (err, severity) => {
+  if (severity === 'error') console.error(err)
+})
 
-### Usage
+buddy.on('status', (state) => {
+  if (state === CONST.STATUS_AKE_SUCCESS) {
+    console.log('Encrypted. Their fingerprint:', buddy.their_priv_pk?.fingerprint())
+  }
+})
 
-**Initial setup**: Compute your long-lived key beforehand. Currently this is
-expensive and can take several seconds.
+// feed everything that arrives from the network
+network.onMessage((msg) => buddy.receiveMsg(msg))
 
-    // precompute your DSA key
-    var myKey = new DSA()
+// start an encrypted session
+buddy.sendQueryMsg()
+buddy.sendMsg('Hello!')
+```
 
-For each user you're communicating with, instantiate an OTR object.
+CommonJS works too:
 
-    // provide options
-    var options = {
-        fragment_size: 140
-      , send_interval: 200
-      , priv: myKey
-    }
+```js
+const { OTR, DSA } = require('otr-cypher')
+```
 
-    var buddy = new OTR(options)
+## API
 
-    buddy.on('ui', function (msg, encrypted, meta) {
-      console.log("message to display to the user: " + msg)
-      // encrypted === true, if the received msg was encrypted
-      console.log("(optional) with receiveMsg attached meta data: " + meta)
-    })
+### `new OTR(options)`
 
-    buddy.on('io', function (msg, meta) {
-      console.log("message to send to buddy: " + msg)
-      console.log("(optional) with sendMsg attached meta data: " + meta)
-    })
+| Option | Default | Description |
+| --- | --- | --- |
+| `priv` | a new key | Long-lived `DSA` key. Generating one is slow; pass a stored key. |
+| `fragment_size` | `0` (off) | Split outgoing messages longer than this many characters. |
+| `send_interval` | `0` | Milliseconds between outgoing messages (avoids rate limits). |
+| `instance_tag` | random | OTR v3 instance tag (number ≥ `0x100` or packed string). Persist it per account. |
+| `debug` | `false` | Log protocol steps and send detailed error messages. |
 
-    buddy.on('error', function (err, severity) {
-      if (severity === 'error')  // either 'error' or 'warn'
-        console.error("error occurred: " + err)
-    })
+### Methods
 
-**New message from buddy received**: Pass the received message to the `receiveMsg`
-method.
+| Method | Description |
+| --- | --- |
+| `receiveMsg(msg, meta?)` | Feed a message received from the network. |
+| `sendMsg(msg, meta?)` | Send a user message (encrypted once the session is up). |
+| `sendQueryMsg()` | Ask the peer to start OTR. |
+| `smpSecret(secret, question?)` | Start or answer the Socialist Millionaires' Protocol. |
+| `sendFile(filename)` | Announce a file transfer and obtain the extra symmetric key (v3). |
+| `endOtr(cb?)` | End the encrypted session. Returns a `Promise` as well. |
+| `OTR.makeInstanceTag()` | Random instance tag (packed). |
+| `on / once / off(event, listener)` | Event listeners (typed). |
 
-    var rcvmsg = "Message from buddy."
-    var meta = "optional some meta data, like delay"
-    buddy.receiveMsg(rcvmsg, meta)
+### Events
 
-**Send a message to buddy**: Pass the message to the `sendMsg` method.
+| Event | Arguments |
+| --- | --- |
+| `ui` | `(msg: string, encrypted: boolean, meta)` |
+| `io` | `(msg: string, meta)` |
+| `error` | `(err: string, severity: 'error' \| 'warn')` |
+| `status` | `(state)` — one of `CONST.STATUS_SEND_QUERY`, `STATUS_AKE_INIT`, `STATUS_AKE_SUCCESS`, `STATUS_END_OTR` |
+| `smp` | `('question', question?)`, `('trust', trusted: boolean, 'asked' \| 'answered')`, `('abort')` |
+| `file` | `('send' \| 'receive', key: string, filename: string)` |
 
-    var newmsg = "Message to userA."
-    var meta = "optional some meta data, like message id"
-    buddy.sendMsg(newmsg, meta)
-
-**Going encrypted**: Initially, messages are sent in plaintext. To manually
-initiate the authenticated key exchange.
-
-    buddy.sendQueryMsg()
-
-Alternatively, one can set the policy `REQUIRE_ENCRYPTION` and send a plaintext
-message. This will store the message, initiate the authentication and then,
-upon success, send it out.
-
-    buddy.REQUIRE_ENCRYPTION = true
-    buddy.sendMsg('My plaintext message to be encrypted.')
-
-Another policy, `SEND_WHITESPACE_TAG`, will append tags to plaintext messages,
-indicating a willingness to speak OTR. If the recipient in turn has set the
-policy `WHITESPACE_START_AKE`, the AKE will be initiated.
-
-**Close private connection**: To end an encrypted communication session,
-
-    buddy.endOtr(function() {
-      // calls back when the 'disconnect' message has been sent
-    })
-
-will return the message state to plaintext and notify the correspondent.
-
-**Options**: A dictionary of the current options accepted by the OTR constructor.
-
-    var options = {
-
-      // long-lived private key
-      priv: new DSA(),
-
-      // turn on some debuggin logs
-      debug: false,
-
-      // fragment the message in case of char limits
-      fragment_size: 140,
-
-      // ms delay between sending fragmented msgs, avoid rate limits
-      send_interval: 200
-
-    }
-
-### Status
-
-A listener can be attached for status changes. These are non-standard codes,
-specific to this OTR library, indicating various things like the AKE success.
-
-    buddy.on('status', function (state) {
-      switch (state) {
-        case OTR.CONST.STATUS_AKE_SUCCESS:
-          // sucessfully ake'd with buddy
-          // check if buddy.msgstate === OTR.CONST.MSGSTATE_ENCRYPTED
-          break
-        case OTR.CONST.STATUS_END_OTR:
-          // if buddy.msgstate === OTR.CONST.MSGSTATE_FINISHED
-          // inform the user that his correspondent has closed his end
-          // of the private connection and the user should do the same
-          break
-      }
-    })
+When `status` is `STATUS_END_OTR` and `buddy.msgstate === CONST.MSGSTATE_FINISHED`, the peer closed its side: tell the user and call `endOtr()`.
 
 ### Policies
 
-To be set on a per-correspondent basis. The defaults are as follows:
+Set per correspondent; defaults shown.
 
-    // Allow version 2 or 3 of the OTR protocol to be used.
-    ALLOW_V2 = true
-    ALLOW_V3 = true
+```ts
+buddy.ALLOW_V2 = true              // allow protocol version 2
+buddy.ALLOW_V3 = true              // allow protocol version 3
+buddy.REQUIRE_ENCRYPTION = false   // queue messages until encrypted, never send plaintext
+buddy.SEND_WHITESPACE_TAG = false  // advertise OTR support in plaintext messages
+buddy.WHITESPACE_START_AKE = false // start the AKE when a whitespace tag arrives
+buddy.ERROR_START_AKE = false      // start the AKE when an OTR error arrives
+```
 
-    // Refuse to send unencrypted messages.
-    REQUIRE_ENCRYPTION = false
+### Socialist Millionaires' Protocol (SMP)
 
-    // Advertise your support of OTR using the whitespace tag.
-    SEND_WHITESPACE_TAG = false
+Verify that you are talking to the right person with a secret shared out of band:
 
-    // Start the OTR AKE when you receive a whitespace tag.
-    WHITESPACE_START_AKE = false
+```ts
+buddy.on('smp', (type, data, side) => {
+  switch (type) {
+    case 'question':
+      // the peer started SMP; ask the user and answer
+      buddy.smpSecret(askUser(String(data ?? 'Shared secret?')))
+      break
+    case 'trust':
+      console.log(data ? 'Verified ✔' : 'NOT verified ✘', `(${side})`)
+      break
+    case 'abort':
+      console.log('SMP aborted')
+      break
+  }
+})
 
-    // Start the OTR AKE when you receive an OTR Error Message.
-    ERROR_START_AKE = false
+buddy.smpSecret('ghostbusters', 'Who are you going to call?')
+```
 
-### Instance Tags
+Both users should run SMP to establish trust, and again whenever a partner presents a new long-lived key.
 
-These are intended to be persistent and can be precomputed.
+### Keys and fingerprints
 
-    var myTag = OTR.makeInstanceTag()
-    var options = { instance_tag: myTag }
+```ts
+const key = await DSA.generate()     // yields to the event loop between prime candidates
+const sameKey = new DSA()            // synchronous (blocks for a few seconds)
 
-    var buddy = new OTR(options)
+key.fingerprint()                    // 'a1b2c3…' (hex, as shown by OTR clients)
+buddy.their_priv_pk?.fingerprint()   // the peer's, after the AKE
 
-### Fingerprints
+const exported = key.packPrivate()   // Base64, compatible with otr-cypher 0.x
+DSA.parsePrivate(exported)
 
-OTR public key fingerprints can be obtained as follows:
+// libotr / Pidgin key files (~/.purple/otr.private_key)
+DSA.parsePrivate(fs.readFileSync(path, 'utf8'), true)
+```
 
-    // assume you've gone through the ake with buddy
-    var buddy = new OTR({ priv: myKey })
-    // buddy.msgstate === OTR.CONST.MSGSTATE_ENCRYPTED
+### Extra symmetric key (file transfers, v3)
 
-    // for my key, either one of the following
-    myKey.fingerprint()
-    // or,
-    buddy.priv.fingerprint()
+```ts
+import { binToBytes } from 'otr-cypher'
 
-    // for their key
-    buddy.their_priv_pk.fingerprint()
+buddy.on('file', (type, key, filename) => {
+  const bytes = binToBytes(key) // 32-byte Uint8Array
+  // type === 'send': use it to encrypt `filename` and send it over another channel.
+  // type === 'receive': use it to decrypt `filename` when it arrives.
+})
+buddy.sendFile('report.pdf')
+```
 
-### Socialist Millionaire Protocol
+## Development
 
-At any time after establishing encryption, either party can initiate SMP to
-detect impersonation or man-in-the-middle attacks. A shared secret,
-exchanged through an out-of-band channel prior to starting the conversation,
-is required.
+```sh
+npm install
+npm test          # Vitest, including interoperability tests against otr-cypher 0.0.6
+npm run typecheck
+npm run build     # dist/ (ESM + CJS + .d.ts)
+```
 
-    var secret = "ghostbusters"
-    buddy.smpSecret(secret)
+`test/legacy/` keeps the original 0.0.6 implementation. It is used only by the tests, to prove that both versions interoperate (AKE v2/v3, data messages, fragmentation, SMP, extra symmetric keys and key import/export). `test/libotr/` contains a helper to test against libotr 3.2.
 
-A question can be supplied, as a reminder of the shared secret.
+## Specs
 
-    var question = "who are you going to call?"
-    buddy.smpSecret(secret, question)
+- [OTR protocol version 3](https://otr.cypherpunks.ca/Protocol-v3-4.1.1.html)
+- [OTR protocol version 2](https://otr.cypherpunks.ca/Protocol-v2-3.1.0.html)
+- Local copies in `specs/`.
 
-If you plan on using SMP, as opposed to just allowing fingerprints for
-verification, provide on optional callback when initiating OTR,
-otherwise a no-opt is fired.
+## Credits
 
-    var buddy = new OTR()
+Based on [otr.js](https://github.com/arlolra/otr) by Arlo Breault, released under the MPL-2.0. otr-cypher 1.x is a TypeScript rewrite of that implementation.
 
-    buddy.on('smp', function (type, data, act) {
-      switch (type) {
-        case 'question':
-          // call(data) some function with question?
-          // return the user supplied data to
-          // userA.smpSecret(secret)
-          break
-        case 'trust':
-          // smp completed
-          // check data (true|false) and update ui accordingly
-          // act ("asked"|"answered") provides info one who initiated the smp
-          break
-        case 'abort':
-          // smp was aborted. notify the user or update ui
-        default:
-          throw new Error('Unknown type.')
-      }
-    })
-
-Both users should run the SMP to establish trust. Further, it should be run each time a partner presents a fresh long-lived key.
-
-### Private Keys
-
-To export a private, long-lived key:
-
-    var myKey = new DSA()
-    var string = myKey.packPrivate()  // returns a Base64 encoded string
-
-It can then be imported as follows,
-
-    string = "AAAAAACA4COdKHpU/np9F8EDdnGiJJmc89p ... I9BzTkQduFA7ovXAMY="
-    myKey = DSA.parsePrivate(string)
-
-Importing the (somewhat) standard libotr s-expression format works as well,
-
-    // in node.js
-    var fs = require('fs')
-    string = fs.readFileSync("~/.purple/otr.private_key", 'utf8')
-
-    // leaving out the terminal backslashes needed for multiline strings in js
-    string = "(privkeys
-      (account
-        (name "foo@example.com")
-        (protocol prpl-jabber)
-        (private-key
-          (dsa
-            (p #00FC07 ... 2AEFD07A2081#)
-            (q #ASD5FF ... LKJDF898DK12#)
-            (g #535E3E ... 1E3BC1FC6F26#)
-            (y #0AC867 ... 8969009B6ECF#)
-            (x #14D034 ... F72D79043216#)
-          )
-        )
-      )
-    )"
-
-    myKey = DSA.parsePrivate(string, true)
-
-### Extra Symmetric Key
-
-In version 3 of the protocol, an extra symmetric key is derived during the AKE. This may be used for secure communication over a different channel (e.g., file transfer, voice chat).
-
-    var filename = "test.zip"
-    var buddy = new OTR()
-    buddy.sendFile(filename)
-    buddy.on('file', function (type, key, filename) {
-      // type === 'send'
-      // key should be used to encrypt filename
-      // and sent through a different channel
-    })
-
-On the other end,
-
-    var friend = new OTR()
-    friend.on('file', function (type, key, filename) {
-      // type === 'receive'
-      // decrypt filename with key, once received
-    })
-
-### WebWorkers
-
-Some support exists for calling computationally expensive work off the main
-thread. However, some feedback on these APIs would be appreciated.
-
-    // generate a DSA key in a web worker
-    DSA.createInWebWorker(null, function (key) {
-			var buddy = new OTR({
-				priv: key,
-				// setting `smw` to a truthy value will perform the socialist
-				// millionaire protocol in a webworker.
-				smw: {}
-			})
-	  })
-
-WebWorkers don't have access to `window.crypto.getRandomValues()`, so they will
-need to include Salsa20.
-
-    <script src="build/dep/salsa20.js"></script>
-
-### Links
-
-Spec:
-
-- http://www.cypherpunks.ca/otr/Protocol-v3-4.0.0.html
-- http://www.cypherpunks.ca/otr/Protocol-v2-3.1.0.html
-- See: `specs/`
-
-Using:
-
-- [crypto-js](http://code.google.com/p/crypto-js/)
-- [bigint.js](http://leemon.com/crypto/BigInt.html)
-- [salsa20.js](https://gist.github.com/dchest/4582374)
-- [eventemitter.js](https://github.com/Wolfy87/EventEmitter)
-
-### In The Wild
-
-A sampling of projects that use this library:
-
-- [Cryptocat](https://github.com/cryptocat/cryptocat)
-- [Yabasta](https://github.com/jonkri/yabasta)
-- [Diaspora](https://github.com/sualko/diaspora)
-- [Converse.js](https://github.com/jcbrand/converse.js)
-- [WebRTCCopy](https://github.com/erbbysam/webRTCCopy)
-- [OTRon](https://github.com/osnr/otron)
-- [ojsxc (owncloud)](https://github.com/sualko/ojsxc)
-- [sjsxc (SOGo)](https://github.com/sualko/sjsxc)
-- [LoquiIM](https://loqui.im/)
-- [Salut à Toi](http://salut-a-toi.org/) ([Python wrapper][0] for Pyjamas)
-- [HackTunnel](https://github.com/devhq-io/hacktunnel)
-
-[0]: http://repos.goffi.org/libervia/file/tip/src/browser/sat_browser/otrjs_wrapper.py
-
-### Donate
+## Donate
 
 If this package is useful to you, you can support it here:
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/dhsustainer)
 
-### License
+## License
 
-MPL v2.0
+[MPL-2.0](./license)

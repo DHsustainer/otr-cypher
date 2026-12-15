@@ -1,4 +1,32 @@
 
+1.0.0 / unreleased
+==================
+
+Rewrite in TypeScript. Same OTR v2/v3 wire protocol; interoperates with 0.x
+and keeps existing keys and fingerprints. See MIGRATION.md.
+
+  * TypeScript sources, ESM + CommonJS builds with bundled type definitions
+  * replace vendored CryptoJS and bigint.js with @noble/hashes, @noble/ciphers
+    and native BigInt; randomness from crypto.getRandomValues
+  * typed event emitter (on/once/off/emit); endOtr() also returns a Promise
+  * DSA.generate() yields to the event loop; DSA#publicKey(); hex/bigint
+    params accepted by new DSA({...}); instance_tag accepts a number
+  * fix: a data message with a bad MAC no longer advances the receive counter
+  * fix: restarting SMP mid-protocol kept a null secret
+  * fix: libotr private key parser dropped q and y
+  * fix: the AKE revealed key r is always 16 bytes (0.x sometimes sent 15,
+    which libotr rejects); 0.x peers are still accepted
+  * remove web worker helpers (DSA.createInWebWorker, smw option) and the
+    browser build/ globals
+  * require Node.js >= 20.19
+  * tests: Vitest suite with interoperability tests against 0.0.6
+
+0.0.6 / 2026-12-15
+==================
+
+  * replace the Bitcoin donation address with Buy Me a Coffee
+  * add `funding` to package.json
+
 0.2.16 / 2015-12-03
 ===================
 
