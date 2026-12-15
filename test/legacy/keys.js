@@ -1,5 +1,5 @@
-var DSA = require('../../../../lib/dsa.js')
-  , BigInt = require('../../../../vendor/bigint.js')
+var DSA = require('./lib/dsa.js')
+  , BigInt = require('./vendor/bigint.js')
 
 var userA = DSA({
   q: 'AA6B0EFC9135D7DBBC44254C63DA1A941E818BD1',
