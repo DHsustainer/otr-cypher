@@ -1,5 +1,5 @@
 
-1.0.0 / unreleased
+1.0.0 / 2026-12-15
 ==================
 
 Rewrite in TypeScript. Same OTR v2/v3 wire protocol; interoperates with 0.x
